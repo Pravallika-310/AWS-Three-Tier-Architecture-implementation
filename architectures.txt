@@ -1,0 +1,138 @@
+                    Internet
+                       |
+                       ↓
+                Internet Gateway
+                       |
+                ┌──────┴──────┐
+                │ VPC          │
+                │ 10.0.0.0/16 │
+                └──────┬──────┘
+                       |
+              ┌────────┴─────────┐
+              ↓                  ↓
+       Public Subnet       Private Subnet
+       10.0.1.0/24         10.0.2.0/24
+              |                  |
+          Web EC2             App EC2
+              |                  |
+              └────────┬─────────┘
+                       ↓
+                 DB Subnet
+                 10.0.3.0/24
+
+
+
+
+
+
+Internet
+   |
+   ↓
+Public Subnet
+   |
+   |-- Web EC2
+   |
+   ↓
+Private Subnet
+   |
+   |-- Application EC2
+   |
+   ↓
+Database Subnet
+
+
+
+
+
+
+                 Internet
+                    |
+                    ↓
+              Application LB
+                    |
+                    ↓
+              Target Group
+                    |
+             ┌──────┴──────┐
+             ↓             ↓
+          EC2 #1         EC2 #2
+             └──────┬──────┘
+                    ↑
+             Auto Scaling Group
+                    |
+             Launch Template
+                    |
+               IAM Role
+
+
+
+
+
+
+
+
+                    INTERNET
+                       │
+                       ▼
+              ┌─────────────────┐
+              │  ALB (Public)   │
+              │   Listener :80  │
+              └────────┬────────┘
+                       │
+                       ▼
+                Target Group
+                  /       \
+                 /         \
+                ▼           ▼
+          ┌──────────┐ ┌──────────┐
+          │   EC2-1  │ │   EC2-2  │
+          │ PRIVATE  │ │ PRIVATE  │
+          │ SUBNET   │ │ SUBNET   │
+          └──────────┘ └──────────┘
+
+
+
+
+
+VPC
+│
+├── Public Subnet(s)
+│      └── ALB
+│
+├── Private Subnet
+│      └── EC2 × 2
+│
+└── Database Subnet
+
+
+
+
+
+
+
+
+                    INTERNET
+                       │
+                       ▼
+                ┌─────────────┐
+                │     ALB     │
+                │   Port 80   │
+                └──────┬──────┘
+                       │
+                 Target Group
+                       │
+              ┌────────┴────────┐
+              ▼                 ▼
+          Private EC2       Private EC2
+              │                 │
+              └────────┬────────┘
+                       │
+                CloudWatch
+                       │
+        ┌──────────────┼──────────────┐
+        │              │              │
+       CPU          Network       ALB Metrics
+                                   │
+                           ┌───────┼───────┐
+                         Requests Response Healthy/
+                                  Time   Unhealthy
