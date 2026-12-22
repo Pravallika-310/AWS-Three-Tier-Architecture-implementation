@@ -1,0 +1,371 @@
+AWSTemplateFormatVersion: '2010-09-09'
+
+Description: >
+  Application infrastructure for a three-tier application.
+  Creates IAM role, security groups, target group,
+  Application Load Balancer, listener, launch template,
+  and Auto Scaling Group with two private EC2 instances.
+
+Parameters:
+
+  NetworkStackName:
+    Type: String
+    Default: ThreeTierNetwork
+    Description: >
+      Name of the CloudFormation stack created from network.yaml.
+
+  InstanceType:
+    Type: String
+    Default: t3.micro
+    AllowedValues:
+      - t3.micro
+      - t3.small
+      - t3.medium
+    Description: EC2 instance type.
+
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+    Description: Latest Amazon Linux 2023 AMI.
+
+Resources:
+
+  # -------------------------------------------------
+  # IAM ROLE
+  # -------------------------------------------------
+
+  EC2Role:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-EC2Role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - ec2.amazonaws.com
+            Action:
+              - sts:AssumeRole
+
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+      Tags:
+        - Key: Name
+          Value: ThreeTier-EC2Role
+
+  EC2InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref EC2Role
+
+  # -------------------------------------------------
+  # ALB SECURITY GROUP
+  # -------------------------------------------------
+
+  LoadBalancerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Security group for Application Load Balancer
+      VpcId:
+        Fn::ImportValue:
+          !Sub '${NetworkStackName}-VPC-ID'
+
+      SecurityGroupIngress:
+
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+
+      Tags:
+        - Key: Name
+          Value: ThreeTier-ALB-SG
+
+  # -------------------------------------------------
+  # EC2 SECURITY GROUP
+  # -------------------------------------------------
+
+  ApplicationSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Security group for application EC2 instances
+
+      VpcId:
+        Fn::ImportValue:
+          !Sub '${NetworkStackName}-VPC-ID'
+
+      SecurityGroupIngress:
+
+        # HTTP traffic only from ALB
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
+
+      Tags:
+        - Key: Name
+          Value: ThreeTier-Application-SG
+
+  # -------------------------------------------------
+  # TARGET GROUP
+  # -------------------------------------------------
+
+  ApplicationTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+
+      Name: !Sub '${AWS::StackName}-TargetGroup'
+
+      Port: 80
+      Protocol: HTTP
+
+      TargetType: instance
+
+      VpcId:
+        Fn::ImportValue:
+          !Sub '${NetworkStackName}-VPC-ID'
+
+      HealthCheckEnabled: true
+      HealthCheckProtocol: HTTP
+      HealthCheckPort: '80'
+      HealthCheckPath: /
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      HealthCheckIntervalSeconds: 30
+      HealthCheckTimeoutSeconds: 5
+
+      Tags:
+        - Key: Name
+          Value: ThreeTier-TargetGroup
+
+  # -------------------------------------------------
+  # APPLICATION LOAD BALANCER
+  # -------------------------------------------------
+
+  ApplicationLoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+
+      Name: !Sub '${AWS::StackName}-ALB'
+
+      Scheme: internet-facing
+
+      Type: application
+
+      SecurityGroups:
+        - !Ref LoadBalancerSecurityGroup
+
+      Subnets:
+
+        - Fn::ImportValue:
+            !Sub '${NetworkStackName}-PUBLIC-SUBNET-ID'
+
+        - Fn::ImportValue:
+            !Sub '${NetworkStackName}-PUBLIC-SUBNET-2-ID'
+
+      Tags:
+        - Key: Name
+          Value: ThreeTier-Application-ALB
+
+  # -------------------------------------------------
+  # ALB LISTENER
+  # -------------------------------------------------
+
+  ApplicationListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+
+      LoadBalancerArn:
+        !Ref ApplicationLoadBalancer
+
+      Port: 80
+
+      Protocol: HTTP
+
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn:
+            !Ref ApplicationTargetGroup
+
+  # -------------------------------------------------
+  # LAUNCH TEMPLATE
+  # -------------------------------------------------
+
+  ApplicationLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+
+      LaunchTemplateName:
+        !Sub '${AWS::StackName}-LaunchTemplate'
+
+      LaunchTemplateData:
+
+        ImageId:
+          !Ref LatestAmiId
+
+        InstanceType:
+          !Ref InstanceType
+
+        IamInstanceProfile:
+          Name:
+            !Ref EC2InstanceProfile
+
+        SecurityGroupIds:
+          - !Ref ApplicationSecurityGroup
+
+        UserData:
+          Fn::Base64: |
+            #!/bin/bash
+
+            mkdir -p /var/www/html
+
+            cat <<'EOF' > /var/www/html/index.html
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <title>Three Tier Application</title>
+            </head>
+            <body>
+              <h1>Three Tier Application</h1>
+              <h2>Application Server</h2>
+              <p>Request successfully served by a private EC2 instance through the Application Load Balancer.</p>
+            </body>
+            </html>
+            EOF
+
+            cat <<'EOF' > /etc/systemd/system/three-tier-web.service
+            [Unit]
+            Description=Three Tier Application Web Server
+            After=network.target
+
+            [Service]
+            Type=simple
+            ExecStart=/usr/bin/python3 -m http.server 80 --directory /var/www/html
+            Restart=always
+
+            [Install]
+            WantedBy=multi-user.target
+            EOF
+
+            systemctl daemon-reload
+            systemctl enable three-tier-web
+            systemctl start three-tier-web
+
+        TagSpecifications:
+
+          - ResourceType: instance
+
+            Tags:
+              - Key: Name
+                Value: ThreeTier-Application-Server
+
+  # -------------------------------------------------
+  # AUTO SCALING GROUP
+  # -------------------------------------------------
+
+  ApplicationAutoScalingGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+
+    Properties:
+
+      MinSize: 2
+
+      DesiredCapacity: 2
+
+      MaxSize: 4
+
+      # IMPORTANT:
+      # EC2 instances are launched in PRIVATE SUBNET
+
+      VPCZoneIdentifier:
+
+        - Fn::ImportValue:
+            !Sub '${NetworkStackName}-PRIVATE-SUBNET-ID'
+
+      LaunchTemplate:
+
+        LaunchTemplateId:
+          !Ref ApplicationLaunchTemplate
+
+        Version:
+          !GetAtt ApplicationLaunchTemplate.LatestVersionNumber
+
+      # Register ASG instances with Target Group
+
+      TargetGroupARNs:
+        - !Ref ApplicationTargetGroup
+
+      HealthCheckType: ELB
+
+      HealthCheckGracePeriod: 300
+
+      Tags:
+
+        - Key: Name
+          Value: ThreeTier-ASG-Instance
+          PropagateAtLaunch: true
+
+# =========================================================
+# OUTPUTS
+# =========================================================
+
+Outputs:
+
+  ALB:
+    Description: Application Load Balancer name
+    Value: !Ref ApplicationLoadBalancer
+
+
+  ALBDNS:
+    Description: Application Load Balancer DNS name
+    Value: !GetAtt ApplicationLoadBalancer.DNSName
+
+
+  ApplicationURL:
+    Description: Application URL
+    Value: !Sub
+      - http://${DNSName}
+      - DNSName: !GetAtt ApplicationLoadBalancer.DNSName
+
+
+  TargetGroup:
+    Description: Application Target Group
+    Value: !Ref ApplicationTargetGroup
+
+
+  AutoScalingGroup:
+    Description: Application Auto Scaling Group
+    Value: !Ref ApplicationAutoScalingGroup
+
+
+  IAMRole:
+    Description: IAM Role attached to EC2 instances
+    Value: !Ref EC2Role
+
+
+  # =======================================================
+  # CLOUDWATCH EXPORTS
+  # =======================================================
+
+  ALBFullName:
+    Description: Full ALB name used by CloudWatch
+    Value: !GetAtt ApplicationLoadBalancer.LoadBalancerFullName
+    Export:
+      Name: !Sub '${AWS::StackName}-ALB-FULL-NAME'
+
+
+  TargetGroupFullName:
+    Description: Full Target Group name used by CloudWatch
+    Value: !GetAtt ApplicationTargetGroup.TargetGroupFullName
+    Export:
+      Name: !Sub '${AWS::StackName}-TG-FULL-NAME'
+
+
+  AutoScalingGroupName:
+    Description: Auto Scaling Group name used by CloudWatch
+    Value: !Ref ApplicationAutoScalingGroup
+    Export:
+      Name: !Sub '${AWS::StackName}-ASG-NAME'

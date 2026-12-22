@@ -1,0 +1,301 @@
+AWSTemplateFormatVersion: '2010-09-09'
+
+Description: >
+  CloudWatch monitoring dashboard for the Three Tier Application.
+  Monitors EC2 CPU utilization, EC2 network traffic,
+  ALB request count, ALB response time,
+  healthy targets and unhealthy targets.
+
+Resources:
+
+  # =========================================================
+  # CLOUDWATCH DASHBOARD
+  # =========================================================
+
+  ApplicationMonitoringDashboard:
+
+    Type: AWS::CloudWatch::Dashboard
+
+    Properties:
+
+      DashboardName: ThreeTier-Application-Monitoring
+
+      DashboardBody: !Sub
+        - |
+          {
+            "widgets": [
+
+              {
+                "type": "metric",
+                "x": 0,
+                "y": 0,
+                "width": 12,
+                "height": 6,
+
+                "properties": {
+                  "title": "EC2 CPU Utilization",
+                  "view": "timeSeries",
+                  "region": "${AWS::Region}",
+                  "period": 300,
+                  "stat": "Average",
+
+                  "metrics": [
+                    [
+                      {
+                        "expression": "SEARCH('{AWS/EC2,InstanceId} MetricName=\"CPUUtilization\"', 'Average', 300)",
+                        "label": "EC2 CPU Utilization",
+                        "id": "ec2cpu"
+                      }
+                    ]
+                  ],
+
+                  "yAxis": {
+                    "left": {
+                      "min": 0,
+                      "max": 100,
+                      "label": "Percent"
+                    }
+                  }
+                }
+              },
+
+
+              {
+                "type": "metric",
+                "x": 12,
+                "y": 0,
+                "width": 12,
+                "height": 6,
+
+                "properties": {
+                  "title": "EC2 Network In",
+                  "view": "timeSeries",
+                  "region": "${AWS::Region}",
+                  "period": 300,
+                  "stat": "Average",
+
+                  "metrics": [
+                    [
+                      {
+                        "expression": "SEARCH('{AWS/EC2,InstanceId} MetricName=\"NetworkIn\"', 'Average', 300)",
+                        "label": "EC2 Network In",
+                        "id": "networkin"
+                      }
+                    ]
+                  ],
+
+                  "yAxis": {
+                    "left": {
+                      "label": "Bytes"
+                    }
+                  }
+                }
+              },
+
+
+              {
+                "type": "metric",
+                "x": 0,
+                "y": 6,
+                "width": 12,
+                "height": 6,
+
+                "properties": {
+                  "title": "EC2 Network Out",
+                  "view": "timeSeries",
+                  "region": "${AWS::Region}",
+                  "period": 300,
+                  "stat": "Average",
+
+                  "metrics": [
+                    [
+                      {
+                        "expression": "SEARCH('{AWS/EC2,InstanceId} MetricName=\"NetworkOut\"', 'Average', 300)",
+                        "label": "EC2 Network Out",
+                        "id": "networkout"
+                      }
+                    ]
+                  ],
+
+                  "yAxis": {
+                    "left": {
+                      "label": "Bytes"
+                    }
+                  }
+                }
+              },
+
+
+              {
+                "type": "metric",
+                "x": 12,
+                "y": 6,
+                "width": 12,
+                "height": 6,
+
+                "properties": {
+                  "title": "ALB Request Count",
+                  "view": "timeSeries",
+                  "region": "${AWS::Region}",
+                  "period": 300,
+                  "stat": "Sum",
+
+                  "metrics": [
+                    [
+                      "AWS/ApplicationELB",
+                      "RequestCount",
+                      "LoadBalancer",
+                      "${ALBFullName}"
+                    ]
+                  ]
+                }
+              },
+
+
+              {
+                "type": "metric",
+                "x": 0,
+                "y": 12,
+                "width": 12,
+                "height": 6,
+
+                "properties": {
+                  "title": "ALB Response Time",
+                  "view": "timeSeries",
+                  "region": "${AWS::Region}",
+                  "period": 300,
+                  "stat": "Average",
+
+                  "metrics": [
+                    [
+                      "AWS/ApplicationELB",
+                      "TargetResponseTime",
+                      "LoadBalancer",
+                      "${ALBFullName}"
+                    ]
+                  ],
+
+                  "yAxis": {
+                    "left": {
+                      "label": "Seconds"
+                    }
+                  }
+                }
+              },
+
+
+              {
+                "type": "metric",
+                "x": 12,
+                "y": 12,
+                "width": 12,
+                "height": 6,
+
+                "properties": {
+                  "title": "Healthy Targets",
+                  "view": "timeSeries",
+                  "region": "${AWS::Region}",
+                  "period": 60,
+                  "stat": "Average",
+
+                  "metrics": [
+                    [
+                      "AWS/ApplicationELB",
+                      "HealthyHostCount",
+                      "TargetGroup",
+                      "${TargetGroupFullName}",
+                      "LoadBalancer",
+                      "${ALBFullName}"
+                    ]
+                  ],
+
+                  "yAxis": {
+                    "left": {
+                      "min": 0,
+                      "label": "Number of Targets"
+                    }
+                  }
+                }
+              },
+
+
+              {
+                "type": "metric",
+                "x": 0,
+                "y": 18,
+                "width": 12,
+                "height": 6,
+
+                "properties": {
+                  "title": "Unhealthy Targets",
+                  "view": "timeSeries",
+                  "region": "${AWS::Region}",
+                  "period": 60,
+                  "stat": "Average",
+
+                  "metrics": [
+                    [
+                      "AWS/ApplicationELB",
+                      "UnHealthyHostCount",
+                      "TargetGroup",
+                      "${TargetGroupFullName}",
+                      "LoadBalancer",
+                      "${ALBFullName}"
+                    ]
+                  ],
+
+                  "yAxis": {
+                    "left": {
+                      "min": 0,
+                      "label": "Number of Targets"
+                    }
+                  }
+                }
+              }
+
+            ]
+          }
+
+        - ALBFullName:
+            Fn::ImportValue:
+              Fn::Sub: '${ApplicationStackName}-ALB-FULL-NAME'
+
+          TargetGroupFullName:
+            Fn::ImportValue:
+              Fn::Sub: '${ApplicationStackName}-TG-FULL-NAME'
+
+
+# =========================================================
+# PARAMETERS
+# =========================================================
+
+Parameters:
+
+  ApplicationStackName:
+    Type: String
+    Default: ThreeTierApplication
+
+    Description: >
+      Name of the CloudFormation application stack
+      that contains the ALB and Target Group.
+
+
+# =========================================================
+# OUTPUTS
+# =========================================================
+
+Outputs:
+
+  DashboardName:
+
+    Description: CloudWatch monitoring dashboard name
+
+    Value: !Ref ApplicationMonitoringDashboard
+
+
+  DashboardURL:
+
+    Description: CloudWatch monitoring dashboard URL
+
+    Value: !Sub >
+      https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=${ApplicationMonitoringDashboard}
